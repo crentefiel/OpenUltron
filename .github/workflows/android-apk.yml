@@ -46,22 +46,23 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Android SDK & NDK 27
-        uses: android-actions/setup-android@v3
-
       - name: Install Android NDK 27, Build-Tools, and SDK Platforms
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          NDK_PKG="$("$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -oE 'ndk;27\.[0-9.]+' | sort -V | tail -n 1 || true)"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          NDK_PKG="$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'ndk;27\.[0-9.]+' | sort -V | tail -n 1 || true)"
           if [ -z "$NDK_PKG" ]; then
             NDK_PKG="ndk;27.2.12479018"
           fi
           echo "Installing $NDK_PKG"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$NDK_PKG" "build-tools;35.0.0" "platforms;android-35"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;36.0.0" || true
+          "$SDKMANAGER" "platform-tools" "$NDK_PKG" "build-tools;35.0.0" "platforms;android-35"
+          "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0" || true
           NDK_VER="${NDK_PKG#ndk;}"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VER" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VER" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK_ROOT/ndk/$NDK_VER" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/$NDK_VER" >> "$GITHUB_ENV"
 
       - name: Setup Rust stable with Android ARM64 target
         uses: dtolnay/rust-toolchain@stable
