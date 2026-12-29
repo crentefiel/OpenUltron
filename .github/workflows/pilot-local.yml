@@ -1,0 +1,85 @@
+name: Pilot local • validação Android
+on:
+  push:
+    branches: [pilot-local-ptbr]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pilot-local-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Use reviewed npm 11.19.0
+        run: npm install --global npm@11.19.0
+
+      - name: Install, test, and build frontend (for Tauri Android)
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npm run build:tauri
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android NDK 27, Build-Tools, and SDK Platforms
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          NDK_PKG="$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'ndk;27\.[0-9.]+' | sort -V | tail -n 1 || true)"
+          if [ -z "$NDK_PKG" ]; then
+            NDK_PKG="ndk;27.2.12479018"
+          fi
+          echo "Installing $NDK_PKG"
+          "$SDKMANAGER" "platform-tools" "$NDK_PKG" "build-tools;35.0.0" "platforms;android-35"
+          "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0" || true
+          NDK_VER="${NDK_PKG#ndk;}"
+          echo "NDK_HOME=$SDK_ROOT/ndk/$NDK_VER" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/$NDK_VER" >> "$GITHUB_ENV"
+
+      - name: Setup Rust stable with Android ARM64 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: android/src-tauri -> target
+
+      - name: Build Tauri Android ARM64 debug APK
+        run: |
+          chmod +x android/src-tauri/gen/android/gradlew
+          cd android
+          ../frontend/node_modules/.bin/tauri android build --debug --apk --target aarch64
+
+      - name: Run Kotlin unit tests
+        working-directory: android/src-tauri/gen/android
+        run: ./gradlew testArm64DebugUnitTest --no-daemon
+
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenUltron-pilot-local-debug
+          path: android/src-tauri/gen/android/app/build/outputs/apk/**/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7

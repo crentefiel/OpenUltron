@@ -42,7 +42,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** An AI to ask: the address, key and settings the app already uses for chat. */
-class PilotRoute(val url: String, val key: String, val body: JSONObject)
+class PilotRoute(val url: String, val key: String, val body: JSONObject, val localModel: String = "")
 
 /**
  * Pilot on the phone: reads the screen as a numbered list, asks the AI for the next steps, does them.
@@ -560,7 +560,16 @@ class PilotService : AccessibilityService() {
                 else "I can't see this screen, Android keeps it private. Please do this part yourself."
             show("Thinking", listOf("STOP"))
             val reply = ask(routes, "Request: $request\n\nDone so far:\n${did.takeLast(12).joinToString("\n").ifEmpty { "(nothing yet)" }}\n\nScreen now:\n${screen.text}")
-            if (BuildConfig.DEBUG) android.util.Log.d("UltronPilot", "SCREEN\n${screen.text}\nREPLY\n$reply") // never in a release: screens hold personal text
+            check()
+            if (routes.singleOrNull()?.localModel?.isNotEmpty() == true) {
+                val latest = read()
+                if (latest.pkg != screen.pkg || latest.text != screen.text) {
+                    if (last == "stale") return "A tela continua mudando. Tente novamente quando estiver estável."
+                    last = "stale"
+                    return@repeat
+                }
+                screen = latest
+            }
             var acted = false
             for (line in PilotRules.commands(reply)) {
                 val step = PilotRules.parse(line) ?: continue
@@ -568,6 +577,8 @@ class PilotService : AccessibilityService() {
                 // Claimed right after acting: look at the result first.
                 if (step.cmd == "done") {
                     if (acted) break
+                    if (routes.singleOrNull()?.localModel?.isNotEmpty() == true && did.isEmpty())
+                        return "A IA local não executou nenhuma ação. Verifique a tela."
                     val missing = PilotRules.unproved(step.text, screen.text) ?: return step.text
                     if (doubted) return "${step.text.trimEnd('.')}. But I can't see $missing on the screen, so please check."
                     doubted = true
@@ -593,7 +604,7 @@ class PilotService : AccessibilityService() {
                 if (now.pkg != screen.pkg || !PilotRules.sameControls(screen.items.map { it.label }, now.items.map { it.label })) break
                 screen = now
             }
-            if (!acted) return "I couldn't work out what to do next, so I stopped."
+            if (!acted) return "A IA não indicou uma ação válida. Parei sem adivinhar."
         }
         return "I stopped after $ROUNDS screens. Tell me if there's more to do."
     }
@@ -897,6 +908,16 @@ class PilotService : AccessibilityService() {
 
     // --------------------------------------------------------------- asking
     private fun ask(routes: MutableList<PilotRoute>, user: String): String {
+        val model = routes.singleOrNull()?.localModel.orEmpty()
+        if (model.isNotEmpty()) {
+            val brain = LocalPilot.brain.get() ?: throw Stopped("Reabra o Ultron para iniciar a IA local.")
+            return try {
+                brain.plan(model, user) { stopped.isEmpty() }
+            } catch (_: Exception) {
+                check()
+                throw Stopped("A IA local não respondeu. Confira o download ou escolha um modelo menor em IA e chaves.")
+            }
+        }
         refused = 0
         val said = PilotRules.quickest(routes, 6_000, { check(); SystemClock.sleep(2_000) }) { r ->
             check()

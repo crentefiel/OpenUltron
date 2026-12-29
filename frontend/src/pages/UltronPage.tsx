@@ -92,6 +92,7 @@ export type Settings = {
   model: 'ultron-free' | 'qwen3.5:2b';
   replyStyle: 'short' | 'detailed';
   callMe: string;
+  pitch?: number;
   creator: string; // used only on this PC, never sent to the cloud model
   autoListen: boolean; // start listening automatically without pressing Space
   wakeWord: boolean;
@@ -112,7 +113,7 @@ const DEFAULTS: Settings = {
   rate: 1.05,
   model: 'ultron-free',
   replyStyle: 'short',
-  callMe: 'senhor',
+  callMe: '',
   creator: '',
   autoListen: false,
   wakeWord: false,
@@ -184,7 +185,7 @@ function systemPrompt(s: Settings, brief = false): string {
       s.replyStyle === 'short'
         ? 'Responda em uma a três frases curtas, naturais para fala.'
         : 'Responda de forma completa e conversacional, em frases fáceis de ouvir.';
-    const call = s.callMe ? `Chame o usuário de "${s.callMe}" ocasionalmente. ` : '';
+    const call = s.callMe && s.callMe.toLowerCase() !== 'senhor' ? `Chame o usuário de "${s.callMe}" ocasionalmente. ` : '';
     const langRule = replyLanguage(s.lang, brief);
     if (brief) {
       return (
@@ -1052,7 +1053,7 @@ export function UltronPage() {
         // Hindi needs a Hindi voice: an English one mangles it
         const hindi = isHindi(text);
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
-        if (onNativePhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang, isMaleVoice(s.kokoroVoice), s.rate).catch(() => undefined).then(resolve);
+        if (onNativePhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang, isMaleVoice(s.kokoroVoice), s.rate, s.pitch).catch(() => undefined).then(resolve);
         if (!HAS_BROWSER_VOICE) return resolve(); // the reply is still on screen
         const u = new SpeechSynthesisUtterance(text);
         const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
@@ -1155,6 +1156,13 @@ export function UltronPage() {
         abortRef.current = null;
         return resume();
       }
+      if (onNativePhone() && !flyingRef.current && /\b(?:na|no|usando a) calculadora\b/i.test(text) && /\b(?:som[ae]|somar|calcule|calcular|digite|faça|faz|multiplique|divida|subtraia)\b/i.test(text)) {
+        const state = await pilotState();
+        if (runId !== runIdRef.current) return;
+        setPilotCard(state);
+        abortRef.current = null;
+        return go('idle');
+      }
       if (onPhone() && flyingRef.current) {
         const said = await fly(text, loadLink(), abort.signal);
         if (runId !== runIdRef.current) return;
@@ -1195,7 +1203,7 @@ export function UltronPage() {
       // Nemotron otherwise falls back to "I'm a model trained by NVIDIA".
       const persona = [
         { role: 'user', content: 'Who are you, and are you Nemotron or made by NVIDIA?' },
-        { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
+        { role: 'assistant', content: `I am Ultron, ${s.callMe || 'your assistant'}, an Artificial Intelligence created by your creator.` },
       ];
       // Away from the PC the phone looks things up itself; linked, the PC's brain does.
       const looked = onNativePhone() && !isSynced() ? (visionRef.current ? '' : HANDS_NOTE) + memoryNote() + (await facts(text, abort.signal)) : '';

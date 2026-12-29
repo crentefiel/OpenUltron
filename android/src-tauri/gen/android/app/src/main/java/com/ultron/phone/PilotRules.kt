@@ -30,9 +30,9 @@ object PilotRules {
         return null
     }
 
-    private val OPEN = Regex("""^\W*(?:please |can you |could you )?(?:open|launch|start)(?: up)?(?: the| my)? (.+)$""", RegexOption.IGNORE_CASE)
+    private val OPEN = Regex("""^\W*(?:please |can you |could you )?(?:open|launch|start|abra|abre|abrir)(?: up)?(?: the| my| a| o)? (.+)$""", RegexOption.IGNORE_CASE)
     private val OPEN_HI = Regex("""^\W*(.+?)(?: app)? (?:kholo|khol do|kholiye|open karo|open kar do|खोलो|खोल दो|खोलिए)(.*)$""", RegexOption.IGNORE_CASE)
-    private val NEXT = Regex("""^(?: app)?(?:\W*$|,? (?:and|then|aur|phir|और|फिर) |, )""", RegexOption.IGNORE_CASE)
+    private val NEXT = Regex("""^(?: app)?(?:\W*$|,? (?:e|depois|and|then|aur|phir|और|फिर) |, )""", RegexOption.IGNORE_CASE)
 
     /** "Open Instagram and ...": the app of [apps] to open before any AI is asked, or null when it isn't that plain. */
     fun firstApp(request: String, apps: List<String>): String? {

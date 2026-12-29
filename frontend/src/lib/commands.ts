@@ -159,6 +159,8 @@ export function parseCommand(said: string, linked = false, now = new Date()): Co
   const words = said.trim().replace(FILLER, '');
   if (linked && !ON_PHONE.test(words)) return null;
   const text = words.replace(ON_PHONE, '').trim();
+  // A compound request belongs to Pilot, not the launcher.
+  if (/^(?:abra|abre|abrir|iniciar) .+ (?:e|depois) (?:som[ae]|somar|calcule|digite|multiplique|subtraia|divida|faça|escreva|toque|clique)\b/iu.test(text)) return null;
   for (const [pattern, act] of RULES) {
     const m = text.match(new RegExp(`^(?:${pattern})$`, 'iu'));
     const command = m && act(m, now);

@@ -43,6 +43,7 @@ class SpeakArgs {
     var lang: String = "pt-BR"
     var male: Boolean = true
     var rate: Float = 1f
+    var pitch: Float = 1f
 }
 
 @InvokeArg
@@ -191,8 +192,6 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         val key = "$locale $male"
         val voice = chosen[key] ?: find(t, locale, male)?.also { if (!it.isNetworkConnectionRequired) chosen[key] = it }
         using = voice?.takeIf { t.setVoice(it) == TextToSpeech.SUCCESS }
-        val sex = if (using != null) male else runCatching { t.voice?.name }.getOrNull()?.let { VoiceRules.isMale(it) }
-        t.setPitch(if (sex == male) 1f else if (male) 0.75f else 1.2f)
     }
 
     private fun find(t: TextToSpeech, locale: Locale, male: Boolean): Voice? {
@@ -210,6 +209,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         val t = tts ?: return
         synchronized(speaking) {
             choose(t, Locale.forLanguageTag(args.lang), args.male)
+            t.setPitch(args.pitch.coerceIn(0.8f, 1.2f))
             t.setSpeechRate(args.rate.coerceIn(0.5f, 2f))
             sentences[id] = args to using
             if (t.speak(args.text, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) failed(id)

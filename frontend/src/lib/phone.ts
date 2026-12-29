@@ -35,6 +35,7 @@ export type PhoneLink = {
   paid: Paid | ''; // the one paid AI you switched on, if any
   off: Provider[]; // free ones you switched off
   gemmaFirst: boolean;
+  pilotModel?: 'gemma' | 'qwen3' | 'qwen25' | 'cloud';
 };
 
 const LINK = 'ultron.phone';
@@ -223,8 +224,8 @@ export async function listenOnce(lang: string): Promise<string> {
   return r?.text ?? '';
 }
 
-export async function speakNative(text: string, lang: string, male: boolean, rate: number): Promise<void> {
-  await invoke('plugin:ultronvoice|speak', { text, lang, male, rate });
+export async function speakNative(text: string, lang: string, male: boolean, rate: number, pitch = 1): Promise<void> {
+  await invoke('plugin:ultronvoice|speak', { text, lang, male, rate, ...(pitch === 1 ? {} : { pitch }) });
 }
 
 export function stopNative(): void {
