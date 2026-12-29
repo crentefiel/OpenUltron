@@ -269,7 +269,7 @@ export function PilotAbout({ state, onRun }: { state: PilotCard; onRun: (task: s
     );
   return (
     <div className="ph-about">
-      <p>O Pilot envia o texto visível na tela para a IA escolhida. Ele pede confirmação antes de enviar, comprar ou apagar, nunca digita senhas e fica fora de apps bancários. Toque em STOP para parar.</p>
+      <p>Para tocar nos botões, inicie o Pilot e diga a tarefa completa. Exemplo: “Abra a calculadora e some 125 mais 8”. Em IA e chaves, escolha um modelo local para manter o texto da tela no celular. No modo nuvem, ele é enviado ao provedor. Ele pede confirmação antes de enviar, comprar ou apagar, nunca digita senhas e fica fora de apps bancários. Toque em STOP para parar.</p>
       <Lessons onRun={onRun} />
     </div>
   );

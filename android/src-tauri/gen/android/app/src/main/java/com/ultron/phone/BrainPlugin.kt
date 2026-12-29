@@ -89,6 +89,13 @@ class VaultArgs {
  *   DownloadManager (goes on in the background, resumes), checked before use.
  * open / paste: the key pages in the browser, and the key you copied there.
  */
+@InvokeArg
+class ModelChoice { var modelId: String = "gemma" }
+
+internal object LocalPilot {
+    @Volatile var brain = java.lang.ref.WeakReference<BrainPlugin>(null)
+}
+
 @TauriPlugin
 class BrainPlugin(private val activity: Activity) : Plugin(activity) {
     private val work = Executors.newCachedThreadPool()
@@ -138,15 +145,28 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     // ---------------------------------------------------------------- gemma
-    private val prefs = activity.getSharedPreferences("gemma", Context.MODE_PRIVATE)
+    private data class Spec(val id: String, val url: String, val size: Long, val digest: String)
+    private val catalog = listOf(
+        Spec("gemma", MODEL_URL, SIZE, SHA256),
+        Spec("qwen3", "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm",
+            614_000_000L, "c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108"),
+        Spec("qwen25", "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+            1_600_000_000L, "c4a9b7289365ab80fe599b844b77ad253eb3c53fb0e5d963d699146a6f01255e")
+    ).associateBy { it.id }
+    private fun choice(invoke: Invoke) = catalog[invoke.parseArgs(ModelChoice::class.java).modelId]
+    private fun fileFor(id: String) = File(activity.getExternalFilesDir(null), "$id.litertlm")
+    private fun settings(id: String) = activity.getSharedPreferences(id, Context.MODE_PRIVATE)
+    private val prefs = settings("gemma")
     private val downloads = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
     private val model get() = File(activity.getExternalFilesDir(null), "gemma.litertlm")
     /** Android may save it as gemma-1.part, after a restart for example: clear them all, or 2.5 GB stays behind. */
-    private fun clearParts() = activity.getExternalFilesDir(null)?.listFiles { f -> f.name.endsWith(".part") }?.forEach { it.delete() }
+    private fun clearParts(id: String) = activity.getExternalFilesDir(null)?.listFiles { f -> f.name.startsWith(id) && f.name.endsWith(".part") }?.forEach { it.delete() }
     private val lock = Any()
     private var engine: Engine? = null
     private var onGpu = false
-    @Volatile private var checking = false
+    private val checks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var loaded = ""
+    init { LocalPilot.brain = java.lang.ref.WeakReference(this) }
 
     /**
      * The graphics chip is faster, but a bad driver can crash the whole app. Each risky step
@@ -156,7 +176,16 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
     private fun strike() = prefs.edit().putInt(GPU_STRIKES, prefs.getInt(GPU_STRIKES, 0) + 1).commit()
     private fun clearStrikes() { if (prefs.getInt(GPU_STRIKES, 0) != 0) prefs.edit().putInt(GPU_STRIKES, 0).apply() }
 
-    private fun engine(): Engine {
+    private fun engine(id: String = "gemma"): Engine {
+        if (loaded != id) {
+            engine?.close()
+            engine = null
+            loaded = id
+            onGpu = false
+        }
+        if (id != "gemma") return engine ?: Engine(
+            EngineConfig(fileFor(id).path, Backend.CPU(), maxNumTokens = 4096, cacheDir = activity.cacheDir.path)
+        ).also { it.initialize(); engine = it }
         engine?.let { return it }
         fun start(b: Backend) = Engine(
             EngineConfig(model.path, b, visionBackend = b, maxNumTokens = 4096, cacheDir = activity.cacheDir.path)
@@ -234,13 +263,17 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun gemmaget(invoke: Invoke) {
+        val spec = choice(invoke) ?: return invoke.reject("Modelo inválido")
+        val model = fileFor(spec.id)
+        val prefs = settings(spec.id)
+        if (model.exists() || checks.contains(spec.id)) return invoke.reject("Modelo já disponível ou em verificação")
         val dir = activity.getExternalFilesDir(null) ?: return invoke.reject("This phone has no storage for it")
         downloads.remove(prefs.getLong(ID, -1))
-        clearParts()
-        if (dir.usableSpace < SIZE + 500_000_000) return invoke.reject("Gemma needs 3 GB of free space. Clear some and try again.")
-        val r = DownloadManager.Request(Uri.parse(MODEL_URL))
-            .setTitle("Gemma for Ultron")
-            .setDestinationInExternalFilesDir(activity, null, "gemma.part")
+        clearParts(spec.id)
+        if (dir.usableSpace < spec.size + 500_000_000) return invoke.reject("Espaço insuficiente para este modelo.")
+        val r = DownloadManager.Request(Uri.parse(spec.url))
+            .setTitle("Ultron • ${spec.id}")
+            .setDestinationInExternalFilesDir(activity, null, "${spec.id}.part")
             .setAllowedOverMetered(false) // 2.5 GB: not on mobile data
         prefs.edit().putLong(ID, downloads.enqueue(r)).remove(GPU_STRIKES).remove(FAILED).commit()
         invoke.resolve()
@@ -249,6 +282,9 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
     /** The setup screen asks this once a second while it shows. */
     @Command
     fun gemmastatus(invoke: Invoke) {
+        val spec = choice(invoke) ?: return invoke.reject("Modelo inválido")
+        val model = fileFor(spec.id)
+        val prefs = settings(spec.id)
         val out = JSObject()
         val ram = ActivityManager.MemoryInfo().also {
             (activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
@@ -257,15 +293,15 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         out.put("done", 0)
         out.put("state", when {
             model.exists() -> "ready"
-            checking -> "checking"
+            checks.contains(spec.id) -> "checking"
             else -> downloads.query(DownloadManager.Query().setFilterById(prefs.getLong(ID, -1))).use { q ->
                 fun num(column: String) = q.getLong(q.getColumnIndexOrThrow(column))
                 if (!q.moveToFirst()) return@use if (prefs.getBoolean(FAILED, false)) "failed" else "none"
-                out.put("done", num(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR).toDouble() / SIZE)
+                out.put("done", num(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR).toDouble() / spec.size)
                 when (num(DownloadManager.COLUMN_STATUS).toInt()) {
                     DownloadManager.STATUS_SUCCESSFUL -> {
                         val at = Uri.parse(q.getString(q.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))).path!!
-                        check(File(at))
+                        check(File(at), spec, prefs.getLong(ID, -1))
                         "checking"
                     }
                     DownloadManager.STATUS_FAILED -> "failed"
@@ -279,8 +315,10 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /** Only the exact file Google published is ever loaded. */
-    private fun check(part: File) {
-        checking = true
+    private fun check(part: File, spec: Spec, downloadId: Long) {
+        if (!checks.add(spec.id)) return
+        val prefs = settings(spec.id)
+        val model = fileFor(spec.id)
         work.execute {
             try {
                 val sha = MessageDigest.getInstance("SHA-256")
@@ -288,25 +326,27 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
                     val buf = ByteArray(1 shl 20)
                     while (true) { val n = f.read(buf); if (n < 0) break; sha.update(buf, 0, n) }
                 }
-                val ok = sha.digest().joinToString("") { "%02x".format(it) } == SHA256 && part.renameTo(model)
+                val ok = sha.digest().joinToString("") { "%02x".format(it) } == spec.digest && synchronized(lock) { prefs.getLong(ID, -1) == downloadId && part.renameTo(model) }
                 if (!ok) prefs.edit().putBoolean(FAILED, true).commit()
             } catch (_: Exception) {
                 prefs.edit().putBoolean(FAILED, true).commit()
             } finally {
-                downloads.remove(prefs.getLong(ID, -1)) // forgets the download; the renamed file stays
-                checking = false
+                downloads.remove(downloadId) // forgets the download; the renamed file stays
+                checks.remove(spec.id)
             }
         }
     }
 
     @Command
     fun gemmadelete(invoke: Invoke) {
+        val spec = choice(invoke) ?: return invoke.reject("Modelo inválido")
+        val model = fileFor(spec.id)
+        val prefs = settings(spec.id)
         work.execute {
             synchronized(lock) {
-                engine?.close()
-                engine = null
+                if (loaded == spec.id) { engine?.close(); engine = null }
                 downloads.remove(prefs.getLong(ID, -1))
-                clearParts()
+                clearParts(spec.id)
                 model.delete()
                 prefs.edit().clear().commit()
             }
@@ -433,7 +473,48 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    internal fun plan(id: String, user: String, active: () -> Boolean): String {
+        require(id in catalog && fileFor(id).isFile)
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        val task = work.submit<String> {
+            synchronized(lock) {
+                kotlin.check(!cancelled.get() && active())
+                val config = ConversationConfig(
+                    systemInstruction = Contents.of(PilotRules.PROMPT + "\nUse Portuguese for summaries. Never substitute a verbal answer for an action."),
+                    samplerConfig = SamplerConfig(topK = 10, topP = 0.9, temperature = 0.2))
+                engine(id).createConversation(config).use { c ->
+                    val result = StringBuilder()
+                    val watcher = work.submit {
+                        while (!Thread.currentThread().isInterrupted) {
+                            if (cancelled.get() || !active()) { c.cancelProcess(); break }
+                            Thread.sleep(100)
+                        }
+                    }
+                    try {
+                        kotlin.check(!cancelled.get() && active())
+                        runBlocking {
+                            c.sendMessageAsync(Contents.of(user + if (id == "qwen3") "\n/no_think" else "")).collect {
+                                result.append(it.toString())
+                                require(result.length <= 4096)
+                            }
+                        }
+                        result.toString().replace(Regex("(?s)<think>.*?</think>"), "").trim()
+                    } finally { watcher.cancel(true) }
+                }
+            }
+        }
+        try {
+            val until = android.os.SystemClock.elapsedRealtime() + 60_000
+            while (active() && android.os.SystemClock.elapsedRealtime() < until) {
+                try { return task.get(150, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                catch (_: java.util.concurrent.TimeoutException) { /* check stop */ }
+            }
+            throw InterruptedException()
+        } finally { cancelled.set(true) }
+    }
+
     override fun onDestroy() {
+        if (LocalPilot.brain.get() === this) LocalPilot.brain.clear()
         if (onGpu) clearStrikes() // closed, not crashed
         work.execute { synchronized(lock) { engine?.close(); engine = null } }
         super.onDestroy()

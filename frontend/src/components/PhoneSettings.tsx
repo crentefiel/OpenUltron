@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowLeft, AudioLines, ChevronRight, CircleHelp, ExternalLink, Heart, KeyRound, MessageSquareText, Monitor, Palette, type LucideIcon } from 'lucide-react';
 import { cloudNames, errorText, openKeyPage } from '../lib/brain';
-import { onWebPhone, type PhoneLink } from '../lib/phone';
+import { invoke } from '@tauri-apps/api/core';
+import { onWebPhone, speakNative, type PhoneLink } from '../lib/phone';
 import { NOTES, type Notes } from '../lib/releaseNotes';
 import type { License } from '../lib/license';
 import type { Settings } from '../pages/UltronPage';
@@ -129,6 +130,7 @@ export function PhoneSettings(p: Props) {
 
         {page === 'ai' && (
           <>
+            {!web && <PilotModels link={link} save={p.onSave} gemma={() => go('gemma')} />}
             <div className="pu ps-pu"><KeyStep link={link} onSave={p.onSave} /></div>
             <Card>
               <Row name="Gemma neste celular" now={gemma?.state === 'ready' ? 'Pronto, funciona offline' : 'Privado e grátis, sem chave. 2,5 GB'} onClick={() => go('gemma')} />
@@ -194,6 +196,13 @@ export function PhoneSettings(p: Props) {
                 </select>
               </label>
             )}
+            {!web && !p.linked && <>
+              <label>Tom da voz · {(s.pitch ?? 1).toFixed(2)}×
+                <input type="range" min="0.8" max="1.2" step="0.05" value={s.pitch ?? 1} onChange={(e) => update({ pitch: Number(e.target.value) })} />
+              </label>
+              <button type="button" onClick={() => void speakNative('Olá! Vamos experimentar esta voz em português.', 'pt-BR', male, s.rate, s.pitch).catch(() => undefined)}>Ouvir exemplo</button>
+              <button type="button" onClick={() => update({ pitch: 1, rate: 1 })}>Restaurar tom e velocidade</button>
+            </>}
             <label>
               <span>Velocidade da fala <output>{s.rate.toFixed(2)}×</output></span>
               <input type="range" min="0.7" max="1.5" step="0.05" value={s.rate} onChange={(e) => update({ rate: Number(e.target.value) })} />
@@ -430,3 +439,45 @@ const CSS = `
 .jv-phone .ps .jv-swatches{flex-wrap:wrap;justify-content:flex-start;gap:12px}
 @media (prefers-reduced-motion:reduce){.jv-phone .jv-drawer.ps,.ps-page{animation:none}}
 `;
+
+function PilotModels({ link, save, gemma }: { link: PhoneLink; save: (v: PhoneLink) => void; gemma: () => void }) {
+  const id = link.pilotModel || 'cloud';
+  const [status, setStatus] = useState('');
+  const [note, setNote] = useState('');
+  useEffect(() => {
+    setStatus('');
+    setNote('');
+    if (id === 'cloud') return;
+    let alive = true;
+    const poll = () => void invoke<{state: string; done: number}>('plugin:ultronbrain|gemmastatus', { modelId: id })
+      .then(r => { if (alive) setStatus(r.state === 'loading' ? Math.min(100, Math.round(r.done * 100)) + '%' : r.state) })
+      .catch(() => { if (alive) setNote('Não foi possível verificar o modelo.') });
+    poll();
+    const timer = setInterval(poll, 1500);
+    return () => { alive = false; clearInterval(timer) };
+  }, [id]);
+  const manage = (remove: boolean) => {
+    setNote('');
+    void invoke(remove ? 'plugin:ultronbrain|gemmadelete' : 'plugin:ultronbrain|gemmaget', { modelId: id })
+      .catch(e => setNote(errorText(e)));
+  };
+  return <section className="pu ps-pu">
+    <label>Modelo do Pilot
+      <select value={id} onChange={e => save({ ...link, pilotModel: e.target.value as PhoneLink['pilotModel'] })}>
+        <option value="cloud">Nuvem · usa as chaves configuradas</option>
+        <option value="gemma">Gemma 4 E2B · 2,5 GB</option>
+        <option value="qwen3">Qwen3 0,6B · 614 MB</option>
+        <option value="qwen25">Qwen2.5 1,5B · 1,6 GB</option>
+      </select>
+    </label>
+    {id !== 'cloud' && <>
+      <p>Experimental. Só o Pilot usa esta seleção. O texto da tela fica no aparelho. Ative o Pilot e peça a tarefa completa.</p>
+      <p role="status">{({ ready: 'Instalado', none: 'Ainda não baixado', checking: 'Verificando arquivo', waiting: 'Aguardando Wi-Fi', failed: 'Falha no download' } as Record<string,string>)[status] || status}</p>
+      {id === 'gemma' ? <button type="button" onClick={gemma}>Gerenciar Gemma</button> :
+        status && status !== 'checking' && (status === 'none' || status === 'failed'
+          ? <button type="button" onClick={() => manage(false)}>Baixar por Wi-Fi</button>
+          : <button type="button" onClick={() => manage(true)}>{status === 'ready' ? 'Remover modelo' : 'Cancelar download'}</button>)}
+      {note && <p role="alert">{note}</p>}
+    </>}
+  </section>;
+}

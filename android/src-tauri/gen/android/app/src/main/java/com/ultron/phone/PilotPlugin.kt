@@ -24,6 +24,7 @@ class RouteArgs {
 
 @InvokeArg
 class FlyArgs {
+    var localModel: String = ""
     var request: String = ""
     var routes: Array<RouteArgs> = emptyArray()
 }
@@ -55,7 +56,9 @@ class PilotPlugin(private val activity: Activity) : Plugin(activity) {
     fun fly(invoke: Invoke) {
         val args = invoke.parseArgs(FlyArgs::class.java)
         val service = PilotService.on ?: return invoke.reject("off")
-        val routes = args.routes.filter { val u = Uri.parse(it.url); u.scheme == "https" && u.authority in CLOUDS && u.path?.endsWith("/chat/completions") == true }
+        if (args.localModel.isNotEmpty() && args.localModel !in setOf("gemma", "qwen3", "qwen25")) return invoke.reject("model")
+        val routes = if (args.localModel.isNotEmpty()) listOf(PilotRoute("", "", JSONObject(), args.localModel))
+        else args.routes.filter { val u = Uri.parse(it.url); u.scheme == "https" && u.authority in CLOUDS && u.path?.endsWith("/chat/completions") == true }
             .map { PilotRoute(it.url, it.key, JSONObject(it.body)) }
         if (routes.isEmpty() || args.request.isBlank()) return invoke.reject("no AI")
         work.execute { invoke.resolve(JSObject().apply { put("said", service.fly(args.request, routes)) }) }

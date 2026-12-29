@@ -63,3 +63,18 @@ it('has a second AI to ask when Google’s first one is overloaded', () => {
   const google = pilotRoutes({ ...link, nvidia: '', google: 'AIza-fake' }, {}).map((r) => JSON.parse(r.body).model);
   expect(google).toEqual(['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
 });
+
+it.each(['gemma', 'qwen3', 'qwen25'] as const)('keeps %s Pilot requests local even with a cloud key', async (pilotModel) => {
+  native.fail = false;
+  native.calls.length = 0;
+  await fly('Abra a calculadora e some 2 + 2', { ...link, pilotModel }, new AbortController().signal);
+  expect(native.calls).toEqual([['plugin:ultronpilot|fly', { request: 'Abra a calculadora e some 2 + 2', routes: [], localModel: pilotModel }]]);
+});
+
+it('never dispatches an already stopped task', async () => {
+  native.calls.length = 0;
+  const stop = new AbortController();
+  stop.abort();
+  await fly('x', { ...link, pilotModel: 'gemma' }, stop.signal);
+  expect(native.calls).toHaveLength(0);
+});

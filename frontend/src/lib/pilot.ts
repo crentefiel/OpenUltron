@@ -22,7 +22,7 @@ export function whenPilotReady(ready: () => void): () => void {
 }
 export const allowPilot = () => invoke('plugin:ultronpilot|allow').catch(() => undefined);
 
-/** The clouds that may drive, in your order. Gemma is too slow for it, so it never does. */
+/** Cloud allowlist. A local request bypasses these routes completely. */
 export const pilotRoutes = (link: PhoneLink, pc = pcKeys()) =>
   routes(link, pc, [], null, false, { temperature: 0, max_tokens: 400 }, true).flatMap((r) =>
     'url' in r ? [{ url: r.url, key: r.key, body: JSON.stringify(r.body) }] : [],
@@ -30,12 +30,14 @@ export const pilotRoutes = (link: PhoneLink, pc = pcKeys()) =>
 
 /** Does the request; resolves to what Ultron says at the end. */
 export async function fly(request: string, link: PhoneLink, signal: AbortSignal): Promise<string> {
-  const ways = pilotRoutes(link);
-  if (!ways.length) return 'O Pilot precisa de uma chave de IA. Adicione uma gratuita nas Configurações.';
+  if (signal.aborted) return 'Pilot interrompido.';
+  const localModel = link.pilotModel && link.pilotModel !== 'cloud' ? link.pilotModel : '';
+  const ways = localModel ? [] : pilotRoutes(link);
+  if (!localModel && !ways.length) return 'Em IA e chaves, escolha um modelo local para o Pilot ou configure uma chave de IA.';
   const halt = () => void invoke('plugin:ultronpilot|halt').catch(() => undefined);
   signal.addEventListener('abort', halt);
   try {
-    return (await invoke<{ said: string }>('plugin:ultronpilot|fly', { request, routes: ways })).said;
+    return (await invoke<{ said: string }>('plugin:ultronpilot|fly', { request, routes: ways, ...(localModel ? { localModel } : {}) })).said;
   } catch (e) {
     return errorText(e) === 'off' ? 'O Pilot está desligado nas configurações de Acessibilidade do Android.' : 'Não foi possível iniciar o Pilot. Verifique sua chave de IA nas Configurações.';
   } finally {
