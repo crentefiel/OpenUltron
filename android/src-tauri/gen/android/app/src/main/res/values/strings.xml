@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">"Ultron"</string>
+    <string name="main_activity_title">"Ultron"</string>
+    <string name="pilot_name">Ultron Pilot</string>
+    <string name="pilot_about">Permite que o Ultron leia a tela, toque e digite por você apenas durante tarefas que você pediu no Ultron. O texto visível na tela vai para a IA escolhida. Ele pede confirmação antes de enviar, comprar ou apagar, nunca digita senhas e fica fora de apps bancários. Pare com o botão STOP.</string>
+</resources>

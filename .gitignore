@@ -1,0 +1,28 @@
+# Dependências e builds
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+
+# Rust / Tauri Android
+android/src-tauri/target/
+android/src-tauri/gen/android/.gradle/
+android/src-tauri/gen/android/build/
+android/src-tauri/gen/android/app/build/
+android/src-tauri/gen/android/app/src/main/**/generated/
+android/src-tauri/gen/android/app/src/main/jniLibs/**/*.so
+android/src-tauri/gen/android/app/src/main/assets/tauri.conf.json
+android/src-tauri/gen/android/app/tauri.build.gradle.kts
+android/src-tauri/gen/android/app/proguard-tauri.pro
+android/src-tauri/gen/android/app/tauri.properties
+android/src-tauri/gen/android/local.properties
+
+# Artefatos e segredos
+apk/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.log
+.DS_Store
+Thumbs.db
